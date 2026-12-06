@@ -51,7 +51,7 @@ def ask_sarthi():
         return jsonify({"reply": "Kripya kuch poochhein!", "sources": []})
 
     brain_reply, confidence = ask_brain(query)
-    if confidence > 0.65:
+    if confidence > 0.95:
         return jsonify({"reply": brain_reply, "sources": []})
 
     sources = []
