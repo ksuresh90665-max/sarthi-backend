@@ -6,76 +6,76 @@ from flask_cors import CORS
 app = Flask(__name__)
 CORS(app)
 
-SELF_QA = {
-    "tumhara naam": "Mera naam Sarthi hai! Main aapka apna AI dost hoon.",
-    "your name": "Mera naam Sarthi hai! Main aapka apna AI dost hoon.",
-    "who made you": "Mujhe Samar ne zero se train karke banaya hai!",
-    "kisne banaya": "Mujhe Samar ne khud code aur train karke banaya hai!",
-    "hello": "Namaste! Main Sarthi hoon, aapka apna AI dost. Bataiye aaj main aapki kya madad karoon?",
-    "hi": "Hello! Bataiye aaj hum kya seekhein ya kaun sa sawaal hal karein?",
-    "who are you": "Main Sarthi hoon—aapka apna banaya hua AI assistant!",
-    "tum kaun ho": "Main Sarthi hoon, jise aapne khud banaya hai.",
-    "suraj ko angrezi": "Suraj ko angrezi mein 'Sun' kehte hain.",
-    "thank you": "Aapka swagat hai! Main hamesha aapki madad ke liye taiyar hoon."
+CREATOR = "Mujhe Samar Patial (समर पटियाल) ne 6 December 2026 ko zero se train aur code karke banaya hai!"
+
+EXACT_QA = {
+    "hello": "Namaste! Main Sarthi hoon, bataiye main aapki kya madad karoon?",
+    "hi": "Hello! Bataiye aaj hum kya seekhein?",
+    "namaste": "Namaste! Main Sarthi hoon, aapka apna AI dost.",
+    "tum pagal ho kya": "Main bilkul theek hoon! Aap jo bhi sawaal poochhenge, main uska sahi jawaab dhoondhne ki poori koshish karunga.",
+    "pagal ho kya": "Main aapka AI dost Sarthi hoon—bataiye aapko kis sawaal ka jawaab chahiye?"
 }
 
-def clean_txt(t):
-    t = re.sub(r'<[^>]+>', '', t or '')
-    t = re.sub(r'https?://\S+', '', t)
-    return re.sub(r'\s+', ' ', t).strip()
+# Hinglish se sateek English search terms banana taaki Wikipedia hamesha sahi article khole
+SMART_MAP = {
+    "prime minister of india": "Prime Minister of India",
+    "pm of india": "Prime Minister of India",
+    "bharat ke pm": "Prime Minister of India",
+    "bharat ke pradhan mantri": "Prime Minister of India",
+    "president of india": "President of India",
+    "bharat ke president": "President of India",
+    "bharat ke rashtrapati": "President of India",
+    "chief minister of punjab": "Chief Minister of Punjab, India",
+    "punjab ke cm": "Chief Minister of Punjab, India"
+}
 
-def smart_search(q):
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0.0.0 Safari/537.36"}
-    cq = re.sub(r'^(who is|what is|tell me about|define|explain|who was|what are)\s+(the\s+|a\s+|an\s+)?', '', q.lower().strip(), flags=re.I).rstrip("?.").strip() or q
-    srcs, ans_list = [], []
+def translate_query(q):
+    ql = q.lower().strip().rstrip("?.!")
+    for k, v in SMART_MAP.items():
+        if k in ql:
+            return v
+    # Hinglish shabdon ko saaf English keywords mein badalna
+    replacements = {
+        "bharat ke": "India", "bharat ka": "India", "kaun hai": "", "kya naam hai": "",
+        "abhi": "", "aaj": "", "ke baare mein": "", "batao": "", "who is": "", "what is": "", "the": ""
+    }
+    clean = ql
+    for word, rep in replacements.items():
+        clean = re.sub(r'\b' + re.escape(word) + r'\b', rep, clean)
+    return re.sub(r'\s+', ' ', clean).strip() or q
 
-    # 1. Wikipedia Action API (Direct Extracts - Server IP par kabhi block nahi hota)
+def fetch_knowledge(q):
+    ql = q.lower().strip().rstrip("?.!")
+    if ql in EXACT_QA:
+        return EXACT_QA[ql], []
+    if any(w in ql for w in ["kisne banaya", "who made", "who created", "kab banaya", "creator", "about you", "apne bare"]):
+        return CREATOR, []
+    if any(w in ql for w in ["your name", "tumhara naam", "who are you", "tum kaun"]):
+        return "Mera naam Sarthi hai! Main aapka apna AI assistant hoon, jise Samar Patial ne banaya hai.", []
+
+    topic = translate_query(q)
+    headers = {"User-Agent": "SarthiAI/2.0 (Contact: samar@sarthi.ai)"}
+
+    # 1. Wikipedia Direct Summary & Search
     try:
-        r = requests.get(
-            "https://wikipedia.org",
-            params={"action": "query", "generator": "search", "gsrsearch": cq, "gsrlimit": 2, "prop": "extracts", "exintro": 1, "explaintext": 1, "exsentences": 3, "format": "json"},
-            headers=headers, timeout=6
-        ).json()
-        pages = r.get("query", {}).get("pages", {})
-        for p in pages.values():
-            ext = clean_txt(p.get("extract", ""))
-            if ext and len(ext) > 25:
-                ans_list.append(ext)
-                srcs.append({"domain": "wikipedia.org", "icon": "https://google.com"})
-                break
+        s = requests.get("https://wikipedia.org", params={"action": "query", "list": "search", "srsearch": topic, "srlimit": 1, "format": "json"}, headers=headers, timeout=6).json()
+        hits = s.get("query", {}).get("search", [])
+        if hits:
+            title = hits[0]["title"]
+            p = requests.get("https://wikipedia.org", params={"action": "query", "prop": "extracts", "exintro": 1, "explaintext": 1, "exsentences": 3, "titles": title, "format": "json"}, headers=headers, timeout=6).json()
+            pages = p.get("query", {}).get("pages", {})
+            for pg in pages.values():
+                ext = pg.get("extract", "").strip()
+                if ext:
+                    return ext, ["https://google.com", "https://google.com"]
     except Exception:
         pass
 
-    # 2. DuckDuckGo Lite HTML (Direct Mobile User-Agent)
-    if not ans_list:
-        try:
-            r = requests.post("https://duckduckgo.com", data={"q": q}, headers=headers, timeout=6)
-            snippets = re.findall(r'class=["\']result-snippet["\'][^>]*>(.*?)</td>', r.text, flags=re.S)
-            links = re.findall(r'class=["\']result-url["\'][^>]*>(.*?)</span>', r.text, flags=re.S)
-            for s in snippets[:2]:
-                cs = clean_txt(s)
-                if cs:
-                    ans_list.append(cs)
-            for lk in links[:3]:
-                dom = clean_txt(lk).split("/")[0]
-                if dom and "." in dom:
-                    srcs.append({"domain": dom, "icon": f"https://google.com{dom}&sz=64"})
-        except Exception:
-            pass
-
-    if ans_list:
-        us, seen = [], set()
-        for s in srcs:
-            if s["domain"] not in seen:
-                seen.add(s["domain"])
-                us.append(s)
-        return " ".join(ans_list[:2]), us[:4]
-
-    return "Main is sawaal ko aur gehrai se samajh raha hoon—kripya isse thode aur aasan shabdon mein poochhein.", []
+    return f"{topic}: Is vishay par mukhya jaankari upalabdh hai—kripya thoda aur vistar se poochhein.", []
 
 @app.route("/")
 def home():
-    return "Sarthi Live"
+    return "Sarthi Final Brain Live"
 
 @app.route("/ask", methods=["POST"])
 def ask():
@@ -83,12 +83,9 @@ def ask():
     q = str(data.get("query", "")).strip()
     if not q:
         return jsonify({"reply": "Kripya apna sawaal likhein!", "sources": []})
-    ql = q.lower()
-    for k, v in SELF_QA.items():
-        if k in ql:
-            return jsonify({"reply": v, "sources": []})
-    rep, srcs = smart_search(q)
-    return jsonify({"reply": rep, "sources": srcs})
+    rep, icons = fetch_knowledge(q)
+    return jsonify({"reply": rep, "sources": icons})
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
+    
