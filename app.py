@@ -1,8 +1,7 @@
-  from flask import Flask, request, jsonify
-from flask_cors import CORS
-import requests, re, os
-import xml.etree.ElementTree as ET
+import os, re, requests, xml.etree.ElementTree as ET
 from urllib.parse import quote
+from flask import Flask, request, jsonify
+from flask_cors import CORS
 
 app = Flask(__name__)
 CORS(app)
@@ -25,13 +24,12 @@ SELF_QA = {
 def clean_html(raw):
     return re.sub(r'<[^>]+>', '', raw or '').strip()
 
-def search_google_and_web(q):
+def search_google(q):
     headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"}
-    clean_q = re.sub(r'^(who is|what is|tell me about|define|explain|who was|what are)\s+(the\s+|a\s+|an\s+)?', '', q.lower().strip(), flags=re.I).rstrip("?.").strip() or q
+    cq = re.sub(r'^(who is|what is|tell me about|define|explain|who was|what are)\s+(the\s+|a\s+|an\s+)?', '', q.lower().strip(), flags=re.I).rstrip("?.").strip() or q
     srcs, parts = [], []
-
     try:
-        os_res = requests.get(f"https://wikipedia.org{quote(clean_q)}&limit=2&format=json", headers=headers, timeout=5).json()
+        os_res = requests.get(f"https://wikipedia.org{quote(cq)}&limit=2&format=json", headers=headers, timeout=5).json()
         if len(os_res) > 1 and os_res[1]:
             sum_res = requests.get(f"https://wikipedia.org{quote(os_res[1][0])}", headers=headers, timeout=5).json()
             ext = sum_res.get("extract", "").strip()
@@ -40,7 +38,6 @@ def search_google_and_web(q):
                 srcs.append({"domain": "wikipedia.org", "icon": "https://google.com"})
     except Exception:
         pass
-
     try:
         g_res = requests.get(f"https://google.com{quote(q)}&hl=en-IN&gl=IN&ceid=IN:en", headers=headers, timeout=6)
         root = ET.fromstring(g_res.content)
@@ -59,15 +56,13 @@ def search_google_and_web(q):
             parts.append(" • ".join(g_lines[:3]) + ".")
     except Exception:
         pass
-
     if parts:
-        unique_srcs, seen = [], set()
+        us, seen = [], set()
         for s in srcs:
             if s["domain"] not in seen:
                 seen.add(s["domain"])
-                unique_srcs.append(s)
-        return " ".join(parts), unique_srcs[:4]
-
+                us.append(s)
+        return " ".join(parts), us[:4]
     return f"Google search par '{q}' ke liye abhi network slow hai, kripya 2 second baad phir poochhein!", []
 
 @app.route("/")
@@ -84,8 +79,9 @@ def ask():
     for k, v in SELF_QA.items():
         if k in ql:
             return jsonify({"reply": v, "sources": []})
-    rep, srcs = search_google_and_web(q)
+    rep, srcs = search_google(q)
     return jsonify({"reply": rep, "sources": srcs})
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
+          
